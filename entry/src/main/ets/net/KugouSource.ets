@@ -32,6 +32,11 @@ interface KugouSong {
   singername?: string;
   album_name?: string;
   duration?: number;
+  authors?: KugouAuthor[];
+}
+
+interface KugouAuthor {
+  author_name?: string;
 }
 
 interface KugouData {
@@ -157,6 +162,76 @@ export class KugouSource implements IMusicSource {
       tasks.push(this.fillOneThirdParty(list[i]));
     }
     await Promise.all(tasks);
+  }
+
+  /** 排行榜：rankid 8888=TOP500、6666=飙升榜（mobilecdn，免登录） */
+  async getRank(rankId: number, limit: number): Promise<Song[]> {
+    const out: Song[] = [];
+    const url: string = 'https://mobilecdn.kugou.com/api/v3/rank/song?rankid=' + rankId +
+      '&page=1&pagesize=' + limit + '&version=9000';
+    const resp: HttpResult = await HttpClient.getInsecure(url, this.headers());
+    if (!resp.ok || resp.body === '') {
+      return out;
+    }
+    let parsed: KugouResp;
+    try {
+      parsed = JSON.parse(resp.body) as KugouResp;
+    } catch (e) {
+      return out;
+    }
+    if (parsed.data === undefined || parsed.data.info === undefined) {
+      return out;
+    }
+    const items: KugouSong[] = parsed.data.info;
+    for (let i = 0; i < items.length && out.length < limit; i++) {
+      const d: KugouSong = items[i];
+      const h128: string = (d.hash === undefined) ? '' : d.hash;
+      if (h128 === '') {
+        continue;
+      }
+      let id: string = h128;
+      let ext: string = 'mp3';
+      if (d.sqhash !== undefined && d.sqhash !== '') {
+        id = d.sqhash;
+        ext = 'flac';
+      }
+      const s: Song = new Song();
+      s.id = id;
+      s.name = (d.songname === undefined) ? '' : d.songname;
+      s.artist = KugouSource.artistOf(d);
+      s.album = (d.album_name === undefined) ? '' : d.album_name;
+      s.source = MusicSourceType.KUGOU;
+      s.duration = KugouSource.sizeOf(d.duration);
+      s.format = ext;
+      out.push(s);
+    }
+    return out;
+  }
+
+  private static artistOf(d: KugouSong): string {
+    if (d.singername !== undefined && d.singername !== '') {
+      return d.singername;
+    }
+    const arr: KugouAuthor[] | undefined = d.authors;
+    if (arr === undefined) {
+      return '';
+    }
+    let s: string = '';
+    for (let i = 0; i < arr.length; i++) {
+      const item: KugouAuthor | undefined = arr[i];
+      if (item === undefined) {
+        continue;
+      }
+      const nm: string = (item.author_name === undefined) ? '' : item.author_name;
+      if (nm === '') {
+        continue;
+      }
+      if (s !== '') {
+        s += '/';
+      }
+      s += nm;
+    }
+    return s;
   }
 
   async getPlayInfo(song: Song): Promise<PlayInfo> {

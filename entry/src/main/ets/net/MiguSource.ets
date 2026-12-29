@@ -62,6 +62,30 @@ interface MiguResourceRoot {
   resource?: MiguResource[];
 }
 
+interface MiguSongData {
+  contentId?: string;
+  copyrightId?: string;
+  duration?: number;
+}
+
+interface MiguRankItem {
+  txt?: string;
+  txt2?: string;
+  txt3?: string;
+  img?: string;
+  copyrightId?: string;
+  songData?: string;
+}
+
+interface MiguRankData {
+  contents?: MiguRankItem[];
+}
+
+interface MiguRankRoot {
+  code?: string;
+  data?: MiguRankData;
+}
+
 /**
  * 咪咕音乐音源（纯客户端移植，参考 miguMusic-api-enhanced）。
  *   搜索：GET app.c.nf.migu.cn/bmw/search/song/v1.0
@@ -226,6 +250,12 @@ export class MiguSource implements IMusicSource {
     return out;
   }
 
+  /** 推荐（咪咕官方推荐接口不稳定/未移植，暂用“新歌”搜索聚合作为推荐） */
+  async getRecommend(limit: number): Promise<Song[]> {
+    const res: SearchResult = await this.search('新歌', 1, limit);
+    return res.songs;
+  }
+
   async getPlayInfo(song: Song): Promise<PlayInfo> {
     const out: PlayInfo = { url: '', format: 'mp3', bitrate: 0 };
     const parts: string[] = song.id.split('|');
@@ -260,6 +290,58 @@ export class MiguSource implements IMusicSource {
       if (root.data.formatType !== undefined && root.data.formatType !== '') {
         out.format = root.data.formatType.toLowerCase();
       }
+    }
+    return out;
+  }
+
+  /** 咪咕排行榜歌曲（rank-info）：如全网热歌榜 rankId=83048887、抖音热歌榜 83049014 */
+  async getRank(rankId: string, limit: number): Promise<Song[]> {
+    const out: Song[] = [];
+    const url: string = HOST_C + '/bmw/rank/rank-info/v1.0?pageNo=1&rankId=' + encodeURIComponent(rankId);
+    const resp: HttpResult = await HttpClient.get(url, this.headers(false));
+    if (!resp.ok || resp.body === '') {
+      return out;
+    }
+    let root: MiguRankRoot;
+    try {
+      root = JSON.parse(resp.body) as MiguRankRoot;
+    } catch (e) {
+      return out;
+    }
+    if (root.data === undefined || root.data.contents === undefined) {
+      return out;
+    }
+    const items: MiguRankItem[] = root.data.contents;
+    for (let i = 0; i < items.length && out.length < limit; i++) {
+      const item: MiguRankItem = items[i];
+      const sdStr: string = item.songData === undefined ? '' : item.songData;
+      if (sdStr === '') {
+        continue;
+      }
+      let sd: MiguSongData;
+      try {
+        sd = JSON.parse(sdStr) as MiguSongData;
+      } catch (e) {
+        continue;
+      }
+      const contentId: string = sd.contentId === undefined ? '' : sd.contentId;
+      if (contentId === '') {
+        continue;
+      }
+      let copyrightId: string = sd.copyrightId === undefined ? '' : sd.copyrightId;
+      if (copyrightId === '' && item.copyrightId !== undefined) {
+        copyrightId = item.copyrightId;
+      }
+      const s: Song = new Song();
+      s.id = contentId + '|' + copyrightId;
+      s.name = item.txt === undefined ? '' : item.txt;
+      s.artist = item.txt2 === undefined ? '' : item.txt2;
+      s.album = item.txt3 === undefined ? '' : item.txt3;
+      s.coverUrl = item.img === undefined ? '' : item.img;
+      s.source = MusicSourceType.MIGU;
+      s.duration = sd.duration === undefined ? 0 : sd.duration;
+      s.format = 'mp3';
+      out.push(s);
     }
     return out;
   }

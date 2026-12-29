@@ -22,6 +22,8 @@ const SEARCH_PATH: string = '/weapi/cloudsearch/pc?csrf_token=';
 const URL_PATH: string = '/weapi/song/enhance/player/url/v1?csrf_token=';
 const LYRIC_PATH: string = '/weapi/song/lyric/v1?csrf_token=';
 const LEVEL: string = 'exhigh';
+const RECO_PATH: string = '/weapi/personalized/newsong?csrf_token=';
+const RANK_HOT_ID: number = 3778678;
 
 interface NeArtist {
   name: string;
@@ -72,6 +74,27 @@ interface NeLyricResp {
   code?: number;
   lrc?: NeLyricInner;
   tlyric?: NeLyricInner;
+}
+
+interface NeRecoItem {
+  id?: number;
+  name?: string;
+  picUrl?: string;
+  song?: NeSong;
+}
+
+interface NeRecoResp {
+  code?: number;
+  result?: NeRecoItem[];
+}
+
+interface NeRankInner {
+  tracks?: NeSong[];
+}
+
+interface NeRankResp {
+  code?: number;
+  result?: NeRankInner;
 }
 
 export class NeteaseSource implements IMusicSource {
@@ -269,6 +292,96 @@ export class NeteaseSource implements IMusicSource {
         }
         break;
       }
+    }
+    return out;
+  }
+
+  /** 每日推荐新歌（personalized/newsong） */
+  async getRecommend(limit: number): Promise<Song[]> {
+    const out: Song[] = [];
+    const payload: string = '{"type":"recommend","limit":' + limit + ',"areaId":0}';
+    let body: string = '';
+    try {
+      body = await NeteaseCrypto.weapibody(payload);
+    } catch (e) {
+      return out;
+    }
+    const resp: HttpResult = await HttpClient.post(BASE + RECO_PATH, body, this.headers());
+    if (!resp.ok || resp.body === '') {
+      return out;
+    }
+    let parsed: NeRecoResp;
+    try {
+      parsed = JSON.parse(resp.body) as NeRecoResp;
+    } catch (e) {
+      return out;
+    }
+    if (parsed.result === undefined) {
+      return out;
+    }
+    const arr: NeRecoItem[] = parsed.result;
+    for (let i = 0; i < arr.length; i++) {
+      const item: NeRecoItem = arr[i];
+      const so: NeSong | undefined = item.song;
+      if (so === undefined || so.id === undefined || so.id === 0) {
+        continue;
+      }
+      const s: Song = new Song();
+      s.id = so.id.toString();
+      s.name = so.name;
+      s.artist = NeteaseSource.joinArtists(so);
+      s.album = NeteaseSource.albumName(so);
+      const cov: string = NeteaseSource.coverOf(so);
+      const itemPic: string = item.picUrl === undefined ? '' : item.picUrl;
+      s.coverUrl = cov !== '' ? cov : itemPic;
+      s.source = MusicSourceType.NETEASE;
+      let ms: number = (so.duration === undefined) ? 0 : so.duration;
+      if (ms === 0) {
+        ms = (so.dt === undefined) ? 0 : so.dt;
+      }
+      s.duration = Math.floor(ms / 1000);
+      out.push(s);
+    }
+    return out;
+  }
+
+  /** 排行榜：云音乐热歌榜（歌单 id=3778678），匿名可用的老接口 /api/playlist/detail */
+  async getRank(limit: number): Promise<Song[]> {
+    const out: Song[] = [];
+    const url: string = 'http://music.163.com/api/playlist/detail?id=' + RANK_HOT_ID;
+    const resp: HttpResult = await HttpClient.get(url, this.headers());
+    if (!resp.ok || resp.body === '') {
+      return out;
+    }
+    let parsed: NeRankResp;
+    try {
+      parsed = JSON.parse(resp.body) as NeRankResp;
+    } catch (e) {
+      return out;
+    }
+    if (parsed.result === undefined || parsed.result.tracks === undefined) {
+      return out;
+    }
+    const tracks: NeSong[] = parsed.result.tracks;
+    for (let i = 0; i < tracks.length && out.length < limit; i++) {
+      const d: NeSong = tracks[i];
+      if (d.id === undefined || d.id === 0) {
+        continue;
+      }
+      const s: Song = new Song();
+      s.id = d.id.toString();
+      s.name = d.name;
+      s.artist = NeteaseSource.joinArtists(d);
+      s.album = NeteaseSource.albumName(d);
+      s.coverUrl = NeteaseSource.coverOf(d);
+      s.source = MusicSourceType.NETEASE;
+      let ms: number = (d.duration === undefined) ? 0 : d.duration;
+      if (ms === 0) {
+        ms = (d.dt === undefined) ? 0 : d.dt;
+      }
+      s.duration = Math.floor(ms / 1000);
+      s.format = 'mp3';
+      out.push(s);
     }
     return out;
   }

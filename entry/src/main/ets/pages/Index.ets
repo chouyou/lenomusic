@@ -18,6 +18,7 @@ import { Logger } from '../common/Logger';
 import { AppConstants } from '../common/Constants';
 import { SettingsStore } from '../common/SettingsStore';
 import { PlaylistIO } from '../service/PlaylistIO';
+import { RecommendService } from '../service/RecommendService';
 
 /**
  * 首页：一次搜索并行聚合 5 个音源 → 合并列表；顶部标签为「结果过滤」(全部/网易/QQ/酷我/酷狗/悦库)。
@@ -32,9 +33,16 @@ import { PlaylistIO } from '../service/PlaylistIO';
 @Component
 struct Index {
   @State keyword: string = '';
+  /** 最近搜索历史（最多 10 条） */
+  @State searchHistory: string[] = [];
+  /** 是否显示搜索历史浮层（聚焦搜索框时） */
+  @State showHistory: boolean = false;
   @State filter: string = 'all';
   @State allSongs: Song[] = [];
   @State songs: Song[] = [];
+  /** 首页推荐歌曲（网易每日推荐新歌 + 咪咕推荐，合并去重） */
+  @State recommendSongs: Song[] = [];
+  @State recommendLoading: boolean = false;
   @State currentSong: Song = new Song();
   @State isPlaying: boolean = false;
   @State loading: boolean = false;
@@ -52,6 +60,7 @@ struct Index {
   @State wideTab: string = 'now';
 
   private vm: SearchViewModel = new SearchViewModel();
+  private recommender: RecommendService = new RecommendService();
   private player: PlayerService = new PlayerService();
   private downloader: DownloadService = new DownloadService();
   private bgTask: BackgroundTaskService = new BackgroundTaskService();
@@ -105,6 +114,37 @@ struct Index {
     }
     this.initAvSession();
     this.initSettings();
+    this.loadRecommend();
+  }
+
+  /** 加载首页推荐：网易每日推荐新歌 + 咪咕推荐，合并去重 */
+  private async loadRecommend(): Promise<void> {
+    this.recommendLoading = true;
+    try {
+      this.recommendSongs = await this.recommender.load(15);
+    } catch (e) {
+      this.recommendSongs = [];
+      Logger.warn(AppConstants.TAG, 'load recommend failed: ' + JSON.stringify(e));
+    }
+    this.recommendLoading = false;
+  }
+
+  /** 按顶部当前音源标签过滤推荐列表（all=全部） */
+  private filteredRecommend(): Song[] {
+    if (this.filter === 'all') {
+      return this.recommendSongs;
+    }
+    const list: Song[] = [];
+    for (let i = 0; i < this.recommendSongs.length; i++) {
+      if (this.recommendSongs[i].source === this.filter) {
+        list.push(this.recommendSongs[i]);
+      }
+    }
+    return list;
+  }
+
+  private playRecommend(index: number): void {
+    this.playFromQueue(this.filteredRecommend(), index, true);
   }
 
   private async initAvSession(): Promise<void> {
@@ -154,9 +194,68 @@ struct Index {
       this.player.setVolume(vol);
       const favJson: string = await SettingsStore.getString('favorites', '');
       this.favorites = this.parseFavorites(favJson);
+      const histJson: string = await SettingsStore.getString('search_history', '');
+      this.searchHistory = this.parseSearchHistory(histJson);
     } catch (e) {
       Logger.warn(AppConstants.TAG, 'initSettings failed');
     }
+  }
+
+  /** 解析搜索历史 JSON（字符串数组，最多 10 条） */
+  private parseSearchHistory(json: string): string[] {
+    const list: string[] = [];
+    if (json === '') {
+      return list;
+    }
+    try {
+      const arr: string[] = JSON.parse(json) as string[];
+      for (let i = 0; i < arr.length && list.length < 10; i++) {
+        const w: string = arr[i];
+        if (w !== undefined && w !== '') {
+          list.push(w);
+        }
+      }
+    } catch (e) {
+      Logger.warn(AppConstants.TAG, 'parse search history failed');
+    }
+    return list;
+  }
+
+  /** 记录一次搜索关键词（去重、最新在前、最多 10 条） */
+  private addSearchHistory(kw: string): void {
+    const word: string = kw.trim();
+    if (word === '') {
+      return;
+    }
+    const list: string[] = [];
+    list.push(word);
+    for (let i = 0; i < this.searchHistory.length && list.length < 10; i++) {
+      if (this.searchHistory[i] !== word) {
+        list.push(this.searchHistory[i]);
+      }
+    }
+    this.searchHistory = list;
+    this.saveSearchHistory();
+  }
+
+  private saveSearchHistory(): void {
+    try {
+      SettingsStore.putString('search_history', JSON.stringify(this.searchHistory));
+    } catch (e) {
+      Logger.warn(AppConstants.TAG, 'save search history failed');
+    }
+  }
+
+  private selectHistory(word: string): void {
+    this.keyword = word;
+    this.showHistory = false;
+    this.doSearch();
+  }
+
+  private clearSearchHistory(): void {
+    this.searchHistory = [];
+    this.showHistory = false;
+    this.saveSearchHistory();
   }
 
   /** 从持久化 JSON 恢复「我的播放列表」 */
@@ -278,6 +377,8 @@ struct Index {
       promptAction.showToast({ message: '请输入搜索关键词' });
       return;
     }
+    this.addSearchHistory(this.keyword);
+    this.showHistory = false;
     this.loading = true;
     this.allSongs = [];
     this.songs = [];
@@ -837,8 +938,16 @@ struct Index {
         .placeholderColor('#999999')
         .backgroundColor('#FFFFFF')
         .caretColor('#4A90E2')
+        .onFocus(() => {
+          if (this.searchHistory.length > 0) {
+            this.showHistory = true;
+          }
+        })
         .onChange((value: string) => {
           this.keyword = value;
+          if (this.showHistory) {
+            this.showHistory = false;
+          }
         })
       Button() {
         if (this.loading) {
@@ -864,6 +973,7 @@ struct Index {
       .backgroundColor(this.loading ? '#8FB8E8' : '#4A90E2')
       .enabled(!this.loading)
       .onClick(() => {
+        this.showHistory = false;
         this.doSearch();
       })
     }
@@ -872,17 +982,112 @@ struct Index {
   }
 
   @Builder
+  searchHistoryBar() {
+    if (this.showHistory && this.searchHistory.length > 0) {
+      Column() {
+        Row() {
+          Text('最近搜索')
+            .fontSize(13)
+            .fontColor('#666666')
+          Blank()
+          Text('清空')
+            .fontSize(13)
+            .fontColor('#4A90E2')
+            .onClick(() => {
+              this.clearSearchHistory();
+            })
+        }
+        .width('100%')
+        .margin({ bottom: 8 })
+
+        Flex({ wrap: FlexWrap.Wrap }) {
+          ForEach(this.searchHistory, (word: string) => {
+            Text(word)
+              .fontSize(13)
+              .fontColor('#333333')
+              .backgroundColor('#F0F0F0')
+              .borderRadius(14)
+              .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+              .margin({ right: 8, bottom: 8 })
+              .onClick(() => {
+                this.selectHistory(word);
+              })
+          }, (word: string) => word)
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+      .backgroundColor('#FFFFFF')
+    }
+  }
+
+  @Builder
   listArea() {
     Column() {
       if (this.songs.length === 0) {
-        Column() {
-          Text(this.loading ? '搜索中（多源聚合）...' : '输入关键词开始搜索')
-            .fontSize(14)
-            .fontColor('#999999')
+        if (this.recommendLoading) {
+          Column() {
+            Text('推荐加载中...')
+              .fontSize(14)
+              .fontColor('#999999')
+          }
+          .layoutWeight(1)
+          .width('100%')
+          .justifyContent(FlexAlign.Center)
+        } else if (this.recommendSongs.length > 0) {
+          Column() {
+            Text('排行榜推荐')
+              .fontSize(14)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#333333')
+              .width('100%')
+              .padding({ left: 16, top: 8, bottom: 4 })
+            if (this.filteredRecommend().length === 0) {
+              Column() {
+                Text('当前音源暂无推荐，可切换到“全部”查看')
+                  .fontSize(14)
+                  .fontColor('#999999')
+              }
+              .layoutWeight(1)
+              .width('100%')
+              .justifyContent(FlexAlign.Center)
+            } else {
+              List() {
+                ForEach(this.filteredRecommend(), (item: Song, idx: number) => {
+                  ListItem() {
+                    SongItem({
+                      song: item,
+                      isFavorite: this.isFavorite(item),
+                      action: (song: Song) => {
+                        this.playRecommend(idx);
+                      },
+                      download: (song: Song) => {
+                        this.downloadSong(song);
+                      },
+                      favorite: (song: Song) => {
+                        this.toggleFavorite(song);
+                      }
+                    })
+                  }
+                }, (item: Song) => 'reco@' + item.id + '@' + item.source)
+              }
+              .layoutWeight(1)
+              .width('100%')
+              .divider({ strokeWidth: 1, color: '#F0F0F0' })
+            }
+          }
+          .layoutWeight(1)
+          .width('100%')
+        } else {
+          Column() {
+            Text('输入关键词开始搜索')
+              .fontSize(14)
+              .fontColor('#999999')
+          }
+          .layoutWeight(1)
+          .width('100%')
+          .justifyContent(FlexAlign.Center)
         }
-        .layoutWeight(1)
-        .width('100%')
-        .justifyContent(FlexAlign.Center)
       } else {
         List() {
           ForEach(this.songs, (item: Song) => {
@@ -919,6 +1124,7 @@ struct Index {
         this.headerBar()
         this.filterBar()
         this.searchBar()
+        this.searchHistoryBar()
         this.listArea()
       }
       .layoutWeight(3)
@@ -1122,6 +1328,7 @@ struct Index {
         this.headerBar()
         this.filterBar()
         this.searchBar()
+        this.searchHistoryBar()
         this.listArea()
         PlayerBar({
           currentSong: this.currentSong,

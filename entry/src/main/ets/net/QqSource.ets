@@ -108,6 +108,15 @@ interface QqCsResp {
   data?: QqCsSongData;
 }
 
+interface QqTopItem {
+  data?: QqCsSong;
+}
+
+interface QqTopResp {
+  code?: number;
+  songlist?: QqTopItem[];
+}
+
 export class QqSource implements IMusicSource {
   readonly sourceType: MusicSourceType = MusicSourceType.QQ;
   readonly displayName: string = 'QQ音乐';
@@ -288,6 +297,70 @@ export class QqSource implements IMusicSource {
       return '';
     }
     return sip + purl;
+  }
+
+  /** 排行榜（旧接口 fcg_v8_toplist_cp，免登录）：topId 26=热歌榜、4=飙升榜、27=新歌榜 */
+  async getRank(topId: number, limit: number): Promise<Song[]> {
+    const out: Song[] = [];
+    const h: Record<string, string> = {};
+    h['Referer'] = 'https://y.qq.com/';
+    h['User-Agent'] = UA;
+    const url: string = 'https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg?topid=' + topId +
+      '&format=json&page=detail&tpl=3&type=top&song_begin=0&song_num=' + limit;
+    const resp: HttpResult = await HttpClient.get(url, h);
+    if (!resp.ok || resp.body === '') {
+      return out;
+    }
+    let j: QqTopResp;
+    try {
+      j = JSON.parse(resp.body) as QqTopResp;
+    } catch (e) {
+      return out;
+    }
+    if (j.songlist === undefined) {
+      return out;
+    }
+    const items: QqTopItem[] = j.songlist;
+    for (let i = 0; i < items.length && out.length < limit; i++) {
+      const item: QqTopItem = items[i];
+      const d: QqCsSong | undefined = item.data;
+      if (d === undefined) {
+        continue;
+      }
+      const mid: string = (d.songmid === undefined) ? '' : d.songmid;
+      if (mid === '') {
+        continue;
+      }
+      let artist: string = '';
+      if (d.singer !== undefined) {
+        for (let k = 0; k < d.singer.length; k++) {
+          const sg: QqCsSinger | undefined = d.singer[k];
+          if (sg === undefined) {
+            continue;
+          }
+          const nm: string = (sg.name === undefined) ? '' : sg.name;
+          if (nm === '') {
+            continue;
+          }
+          if (artist !== '') {
+            artist += '/';
+          }
+          artist += nm;
+        }
+      }
+      const s: Song = new Song();
+      s.id = mid + '#M800';
+      s.name = (d.songname === undefined) ? '' : d.songname;
+      s.artist = artist;
+      s.album = (d.albumname === undefined) ? '' : d.albumname;
+      s.coverUrl = (d.albummid === undefined || d.albummid === '') ? '' :
+        ('https://y.gtimg.cn/music/photo_new/T002R300x300M000' + d.albummid + '.jpg');
+      s.source = MusicSourceType.QQ;
+      s.duration = (d.interval === undefined) ? 0 : d.interval;
+      s.format = 'mp3';
+      out.push(s);
+    }
+    return out;
   }
 
   async getPlayInfo(song: Song): Promise<PlayInfo> {
