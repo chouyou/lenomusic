@@ -1,9 +1,9 @@
 ### 功能
 可按 歌曲，歌手 搜索音乐，可收藏播放，收藏列表可以导出导入本地。
 ### 视图
-<img width="1152" height="2520" alt="screenshot_20261229_125411_com leno music(20261229125430)" src="https://github.com/user-attachments/assets/30c669f3-b16d-4114-b712-fa58616f23bf" />
-<img width="1152" height="2520" alt="screenshot_20261229_125402_com leno music" src="https://github.com/user-attachments/assets/c6708f4d-0d0d-4a01-8b75-613ad8363662" />
-<img width="1152" height="2520" alt="screenshot_20261229_125342_com leno music" src="https://github.com/user-attachments/assets/47989fe7-baf9-44f7-8ca7-92285056abf8" />
+<img width="333" height="666" alt="screenshot_20261229_125411_com leno music(20261229125430)" src="https://github.com/user-attachments/assets/30c669f3-b16d-4114-b712-fa58616f23bf" />
+<img width="333" height="666" alt="screenshot_20261229_125402_com leno music" src="https://github.com/user-attachments/assets/c6708f4d-0d0d-4a01-8b75-613ad8363662" />
+<img width="333" height="666" alt="screenshot_20261229_125342_com leno music" src="https://github.com/user-attachments/assets/47989fe7-baf9-44f7-8ca7-92285056abf8" />
 
 ### 安装说明
 <p> 鸿蒙系统手机打开开发者模式，打开远程调试，记下提供的 ip:port。</p>
