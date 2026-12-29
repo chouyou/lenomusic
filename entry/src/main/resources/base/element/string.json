@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "LenoMusic entry module"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "LenoMusic multi-source music client"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "LenoMusic"
+    }
+  ]
+}

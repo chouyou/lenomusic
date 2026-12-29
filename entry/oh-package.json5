@@ -1,0 +1,9 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "LenoMusic entry module (UI + business skeleton).",
+  "main": "",
+  "author": "",
+  "license": "",
+  "dependencies": {}
+}
