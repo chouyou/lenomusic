@@ -5,6 +5,7 @@ import { QqSource } from '../net/QqSource';
 import { KuwoSource } from '../net/KuwoSource';
 import { KugouSource } from '../net/KugouSource';
 import { YinyuekuSource } from '../net/YinyuekuSource';
+import { MiguSource } from '../net/MiguSource';
 
 /**
  * 搜索视图模型骨架 —— 聚合多音源，对应原 musicdl_gui / search_page 的多源搜索调度。
@@ -16,7 +17,8 @@ export class SearchViewModel {
     new QqSource(),
     new KuwoSource(),
     new KugouSource(),
-    new YinyuekuSource()
+    new YinyuekuSource(),
+    new MiguSource()
   ];
 
   getSource(type: MusicSourceType): IMusicSource | undefined {

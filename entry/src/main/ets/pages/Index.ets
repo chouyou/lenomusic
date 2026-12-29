@@ -68,9 +68,10 @@ struct Index {
     MusicSourceType.QQ,
     MusicSourceType.KUWO,
     MusicSourceType.KUGOU,
-    MusicSourceType.YINYUEKU
+    MusicSourceType.YINYUEKU,
+    MusicSourceType.MIGU
   ];
-  private filterKeys: string[] = ['all', 'netease', 'qq', 'kuwo', 'kugou', 'yinyueku'];
+  private filterKeys: string[] = ['all', 'netease', 'qq', 'kuwo', 'kugou', 'yinyueku', 'migu'];
 
   aboutToAppear(): void {
     this.player.setListener((s: PlayState) => {
@@ -212,6 +213,9 @@ struct Index {
     }
     if (key === 'yinyueku') {
       return '悦库';
+    }
+    if (key === 'migu') {
+      return '咪咕';
     }
     return key;
   }

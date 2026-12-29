@@ -8,6 +8,8 @@ export enum MusicSourceType {
   KUWO = 'kuwo',
   KUGOU = 'kugou',
   YINYUEKU = 'yinyueku',
+  /** 咪咕音乐 */
+  MIGU = 'migu',
   /** 本地歌曲（下载或从本地批量导入） */
   LOCAL = 'local'
 }

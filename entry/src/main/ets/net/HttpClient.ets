@@ -10,6 +10,13 @@ export class HttpResult {
   header: Record<string, string> = {};
 }
 
+/** 二进制响应封装（用于需要解密的响应，如咪咕 listen 接口）。 */
+export class BinaryResult {
+  ok: boolean = false;
+  status: number = 0;
+  data: ArrayBuffer = new ArrayBuffer(0);
+}
+
 /**
  * HTTP 客户端 —— 替换源项目 WebNet 封装，基于 @kit.NetworkKit 的 http 模块。
  * 需在 module.json5 声明 ohos.permission.INTERNET（已配置）。
@@ -65,5 +72,30 @@ export class HttpClient {
   /** 跳过证书校验的 GET（用于证书链异常的站点，如 mobilecdn.kugou.com） */
   static getInsecure(url: string, header: Record<string, string>): Promise<HttpResult> {
     return HttpClient.request(url, http.RequestMethod.GET, '', header, 30, true);
+  }
+
+  /** GET 并以二进制(ArrayBuffer)返回（用于需要本地解密的响应） */
+  static async getBinary(url: string, header: Record<string, string>): Promise<BinaryResult> {
+    const req: http.HttpRequest = http.createHttp();
+    const result: BinaryResult = new BinaryResult();
+    try {
+      const options: http.HttpRequestOptions = {
+        method: http.RequestMethod.GET,
+        header: header,
+        expectDataType: http.HttpDataType.ARRAY_BUFFER,
+        connectTimeout: 15000,
+        readTimeout: 30000
+      };
+      const resp: http.HttpResponse = await req.request(url, options);
+      result.status = resp.responseCode as number;
+      result.ok = result.status === 200;
+      result.data = resp.result as ArrayBuffer;
+    } catch (e) {
+      result.ok = false;
+      result.status = -1;
+    } finally {
+      req.destroy();
+    }
+    return result;
   }
 }
