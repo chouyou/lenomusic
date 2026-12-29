@@ -33,13 +33,11 @@ import { RecommendService } from '../service/RecommendService';
 @Component
 struct Index {
   @State keyword: string = '';
-  /** 最近搜索历史（最多 10 条） */
-  @State searchHistory: string[] = [];
-  /** 是否显示搜索历史浮层（聚焦搜索框时） */
-  @State showHistory: boolean = false;
   @State filter: string = 'all';
   @State allSongs: Song[] = [];
   @State songs: Song[] = [];
+  /** 下拉刷新中 */
+  @State refreshing: boolean = false;
   /** 首页推荐歌曲（网易每日推荐新歌 + 咪咕推荐，合并去重） */
   @State recommendSongs: Song[] = [];
   @State recommendLoading: boolean = false;
@@ -113,17 +111,55 @@ struct Index {
       Logger.warn(AppConstants.TAG, 'init background task failed');
     }
     this.initAvSession();
-    this.initSettings();
+    this.initSettingsAndRecommend();
+  }
+
+  /** 先读本地缓存的排行榜即时展示，再从网络后台刷新 */
+  private async initSettingsAndRecommend(): Promise<void> {
+    await this.initSettings();
+    const cached: Song[] = await this.readRecommendCache();
+    if (cached.length > 0 && this.recommendSongs.length === 0) {
+      this.recommendSongs = cached;
+      this.recommendLoading = false;
+    }
     this.loadRecommend();
   }
 
-  /** 加载首页推荐：网易每日推荐新歌 + 咪咕推荐，合并去重 */
-  private async loadRecommend(): Promise<void> {
-    this.recommendLoading = true;
+  /** 读取本地缓存的排行榜数据 */
+  private async readRecommendCache(): Promise<Song[]> {
     try {
-      this.recommendSongs = await this.recommender.load(15);
+      const json: string = await SettingsStore.getString('recommend_cache', '');
+      if (json === '') {
+        return [];
+      }
+      return PlaylistIO.parseSongs(json);
     } catch (e) {
-      this.recommendSongs = [];
+      Logger.warn(AppConstants.TAG, 'read recommend cache failed');
+      return [];
+    }
+  }
+
+  /** 保存排行榜数据到本地缓存 */
+  private saveRecommendCache(list: Song[]): void {
+    try {
+      SettingsStore.putString('recommend_cache', JSON.stringify(list));
+    } catch (e) {
+      Logger.warn(AppConstants.TAG, 'save recommend cache failed');
+    }
+  }
+
+  /** 加载首页推荐（各站排行榜）；已有缓存时不显示加载态，成功则更新本地缓存 */
+  private async loadRecommend(): Promise<void> {
+    if (this.recommendSongs.length === 0) {
+      this.recommendLoading = true;
+    }
+    try {
+      const list: Song[] = await this.recommender.load(15);
+      if (list.length > 0) {
+        this.recommendSongs = list;
+        this.saveRecommendCache(list);
+      }
+    } catch (e) {
       Logger.warn(AppConstants.TAG, 'load recommend failed: ' + JSON.stringify(e));
     }
     this.recommendLoading = false;
@@ -145,6 +181,23 @@ struct Index {
 
   private playRecommend(index: number): void {
     this.playFromQueue(this.filteredRecommend(), index, true);
+  }
+
+  /** 下拉刷新：回到初始排行榜页；优先用本地缓存即时展示，再后台刷新；保留搜索框内容 */
+  private async onPullRefresh(): Promise<void> {
+    this.songs = [];
+    this.allSongs = [];
+    this.filter = 'all';
+    // 不清空 keyword / 搜索框，便于下拉后直接再次搜索
+    if (this.recommendSongs.length === 0) {
+      const cached: Song[] = await this.readRecommendCache();
+      if (cached.length > 0) {
+        this.recommendSongs = cached;
+      }
+    }
+    this.refreshing = false;
+    // 后台刷新排行榜并更新本地缓存（不阻塞界面）
+    this.loadRecommend();
   }
 
   private async initAvSession(): Promise<void> {
@@ -194,68 +247,9 @@ struct Index {
       this.player.setVolume(vol);
       const favJson: string = await SettingsStore.getString('favorites', '');
       this.favorites = this.parseFavorites(favJson);
-      const histJson: string = await SettingsStore.getString('search_history', '');
-      this.searchHistory = this.parseSearchHistory(histJson);
     } catch (e) {
       Logger.warn(AppConstants.TAG, 'initSettings failed');
     }
-  }
-
-  /** 解析搜索历史 JSON（字符串数组，最多 10 条） */
-  private parseSearchHistory(json: string): string[] {
-    const list: string[] = [];
-    if (json === '') {
-      return list;
-    }
-    try {
-      const arr: string[] = JSON.parse(json) as string[];
-      for (let i = 0; i < arr.length && list.length < 10; i++) {
-        const w: string = arr[i];
-        if (w !== undefined && w !== '') {
-          list.push(w);
-        }
-      }
-    } catch (e) {
-      Logger.warn(AppConstants.TAG, 'parse search history failed');
-    }
-    return list;
-  }
-
-  /** 记录一次搜索关键词（去重、最新在前、最多 10 条） */
-  private addSearchHistory(kw: string): void {
-    const word: string = kw.trim();
-    if (word === '') {
-      return;
-    }
-    const list: string[] = [];
-    list.push(word);
-    for (let i = 0; i < this.searchHistory.length && list.length < 10; i++) {
-      if (this.searchHistory[i] !== word) {
-        list.push(this.searchHistory[i]);
-      }
-    }
-    this.searchHistory = list;
-    this.saveSearchHistory();
-  }
-
-  private saveSearchHistory(): void {
-    try {
-      SettingsStore.putString('search_history', JSON.stringify(this.searchHistory));
-    } catch (e) {
-      Logger.warn(AppConstants.TAG, 'save search history failed');
-    }
-  }
-
-  private selectHistory(word: string): void {
-    this.keyword = word;
-    this.showHistory = false;
-    this.doSearch();
-  }
-
-  private clearSearchHistory(): void {
-    this.searchHistory = [];
-    this.showHistory = false;
-    this.saveSearchHistory();
   }
 
   /** 从持久化 JSON 恢复「我的播放列表」 */
@@ -377,8 +371,6 @@ struct Index {
       promptAction.showToast({ message: '请输入搜索关键词' });
       return;
     }
-    this.addSearchHistory(this.keyword);
-    this.showHistory = false;
     this.loading = true;
     this.allSongs = [];
     this.songs = [];
@@ -931,23 +923,15 @@ struct Index {
   @Builder
   searchBar() {
     Row() {
-      TextInput({ placeholder: '搜索歌曲 / 歌手 / 专辑（聚合多源）' })
+      TextInput({ text: this.keyword, placeholder: '搜索歌曲 / 歌手 / 专辑（聚合多源）' })
         .layoutWeight(1)
         .height(40)
         .fontColor('#222222')
         .placeholderColor('#999999')
         .backgroundColor('#FFFFFF')
         .caretColor('#4A90E2')
-        .onFocus(() => {
-          if (this.searchHistory.length > 0) {
-            this.showHistory = true;
-          }
-        })
         .onChange((value: string) => {
           this.keyword = value;
-          if (this.showHistory) {
-            this.showHistory = false;
-          }
         })
       Button() {
         if (this.loading) {
@@ -973,52 +957,11 @@ struct Index {
       .backgroundColor(this.loading ? '#8FB8E8' : '#4A90E2')
       .enabled(!this.loading)
       .onClick(() => {
-        this.showHistory = false;
         this.doSearch();
       })
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 12 })
-  }
-
-  @Builder
-  searchHistoryBar() {
-    if (this.showHistory && this.searchHistory.length > 0) {
-      Column() {
-        Row() {
-          Text('最近搜索')
-            .fontSize(13)
-            .fontColor('#666666')
-          Blank()
-          Text('清空')
-            .fontSize(13)
-            .fontColor('#4A90E2')
-            .onClick(() => {
-              this.clearSearchHistory();
-            })
-        }
-        .width('100%')
-        .margin({ bottom: 8 })
-
-        Flex({ wrap: FlexWrap.Wrap }) {
-          ForEach(this.searchHistory, (word: string) => {
-            Text(word)
-              .fontSize(13)
-              .fontColor('#333333')
-              .backgroundColor('#F0F0F0')
-              .borderRadius(14)
-              .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-              .margin({ right: 8, bottom: 8 })
-              .onClick(() => {
-                this.selectHistory(word);
-              })
-          }, (word: string) => word)
-        }
-      }
-      .width('100%')
-      .padding({ left: 16, right: 16, top: 8, bottom: 8 })
-      .backgroundColor('#FFFFFF')
-    }
   }
 
   @Builder
@@ -1089,28 +1032,35 @@ struct Index {
           .justifyContent(FlexAlign.Center)
         }
       } else {
-        List() {
-          ForEach(this.songs, (item: Song) => {
-            ListItem() {
-              SongItem({
-                song: item,
-                isFavorite: this.isFavorite(item),
-                action: (song: Song) => {
-                  this.playSong(song);
-                },
-                download: (song: Song) => {
-                  this.downloadSong(song);
-                },
-                favorite: (song: Song) => {
-                  this.toggleFavorite(song);
-                }
-              })
-            }
-          }, (item: Song) => item.id + '@' + item.source)
+        Refresh({ refreshing: $$this.refreshing }) {
+          List() {
+            ForEach(this.songs, (item: Song) => {
+              ListItem() {
+                SongItem({
+                  song: item,
+                  isFavorite: this.isFavorite(item),
+                  action: (song: Song) => {
+                    this.playSong(song);
+                  },
+                  download: (song: Song) => {
+                    this.downloadSong(song);
+                  },
+                  favorite: (song: Song) => {
+                    this.toggleFavorite(song);
+                  }
+                })
+              }
+            }, (item: Song) => item.id + '@' + item.source)
+          }
+          .width('100%')
+          .height('100%')
+          .divider({ strokeWidth: 1, color: '#F0F0F0' })
         }
         .layoutWeight(1)
         .width('100%')
-        .divider({ strokeWidth: 1, color: '#F0F0F0' })
+        .onRefreshing(() => {
+          this.onPullRefresh();
+        })
       }
     }
     .width('100%')
@@ -1124,7 +1074,6 @@ struct Index {
         this.headerBar()
         this.filterBar()
         this.searchBar()
-        this.searchHistoryBar()
         this.listArea()
       }
       .layoutWeight(3)
@@ -1328,7 +1277,6 @@ struct Index {
         this.headerBar()
         this.filterBar()
         this.searchBar()
-        this.searchHistoryBar()
         this.listArea()
         PlayerBar({
           currentSong: this.currentSong,
