@@ -18,9 +18,9 @@ import { ThirdParty, FlacResult } from './ThirdParty';
 const UA: string =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
 const BASE: string = 'https://music.163.com';
-const SEARCH_PATH: string = '/weapi/search/get?csrf_token=';
+const SEARCH_PATH: string = '/weapi/cloudsearch/pc?csrf_token=';
 const URL_PATH: string = '/weapi/song/enhance/player/url/v1?csrf_token=';
-const LYRIC_PATH: string = '/weapi/song/lyric?csrf_token=';
+const LYRIC_PATH: string = '/weapi/song/lyric/v1?csrf_token=';
 const LEVEL: string = 'exhigh';
 
 interface NeArtist {
@@ -122,8 +122,8 @@ export class NeteaseSource implements IMusicSource {
       songs: []
     };
     const offset: number = (page - 1) * limit;
-    const payload: string = '{"s":' + JSON.stringify(keyword) + ',"type":"1","limit":"' + limit +
-      '","offset":"' + offset + '"}';
+    const payload: string = '{"s":' + JSON.stringify(keyword) + ',"type":1,"limit":"' + limit +
+      '","offset":"' + offset + '","total":true}';
     const body: string = await NeteaseCrypto.weapibody(payload);
     const resp: HttpResult = await HttpClient.post(BASE + SEARCH_PATH, body, this.headers());
     if (!resp.ok || resp.body === '') {
@@ -275,7 +275,8 @@ export class NeteaseSource implements IMusicSource {
 
   async getLyric(song: Song): Promise<LyricLine[]> {
     const empty: LyricLine[] = [];
-    const payload: string = '{"id":"' + song.id + '","lv":"-1","kv":"-1","tv":"-1","csrf_token":""}';
+    const payload: string = '{"id":"' + song.id +
+      '","cp":false,"tv":0,"lv":0,"rv":0,"kv":0,"yv":0,"ytv":0,"yrv":0,"csrf_token":""}';
     const body: string = await NeteaseCrypto.weapibody(payload);
     const resp: HttpResult = await HttpClient.post(BASE + LYRIC_PATH, body, this.headers());
     if (!resp.ok || resp.body === '') {
