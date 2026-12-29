@@ -58,6 +58,9 @@ struct Index {
   /** 实际播放队列（可能来自搜索结果或收藏列表） */
   private queue: Song[] = [];
   private currentIndex: number = -1;
+  /** avSession 同步节流：timeUpdate 高频，避免每次都走跨进程 IPC 拖垮播放回调 */
+  private lastAvSyncTs: number = 0;
+  private lastAvStatus: string = '';
 
   private sources: MusicSourceType[] = [
     MusicSourceType.NETEASE,
@@ -74,11 +77,23 @@ struct Index {
       this.positionMs = s.positionMs;
       this.durationMs = s.durationMs;
       this.syncLyricIndex();
-      this.avSessionSvc.setPlaybackState(s.status, s.positionMs, s.durationMs);
+      // avSession 同步节流：状态变化立即同步，否则进度最多每 1s 同步一次（timeUpdate 回调频率很高）
+      const now: number = Date.now();
+      if (s.status !== this.lastAvStatus || now - this.lastAvSyncTs >= 1000) {
+        this.lastAvStatus = s.status;
+        this.lastAvSyncTs = now;
+        this.avSessionSvc.setPlaybackState(s.status, s.positionMs, s.durationMs);
+      }
     });
     this.player.setErrorListener((code: number, msg: string) => {
       Logger.error(AppConstants.TAG, 'AVPlayer error code=' + code + ' msg=' + msg);
       promptAction.showToast({ message: '播放出错(' + code + ')：' + msg, duration: 5000 });
+    });
+    this.player.setCompletedListener(() => {
+      // 当前曲目结束（completed 或结尾看门狗兜底）：列表循环播放下一首
+      Logger.info(AppConstants.TAG, '[auto-next] end -> next, index=' +
+        this.currentIndex.toString() + ' queue=' + this.queue.length.toString());
+      this.next();
     });
     try {
       const bgCtx = getContext(this) as common.UIAbilityContext;
