@@ -1,6 +1,7 @@
 import { media } from '@kit.MediaKit';
 import { audio } from '@kit.AudioKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { fileIo } from '@kit.CoreFileKit';
 import { PlayState, PlayStatus } from '../model/PlayState';
 import { Logger } from '../common/Logger';
 import { AppConstants } from '../common/Constants';
@@ -23,6 +24,8 @@ export class PlayerService {
   private watchdogId: number = -1;
   private lastPos: number = -1;
   private lastPosTs: number = 0;
+  /** 本地播放时打开的文件句柄（fdSrc 播放）；切歌/释放时关闭 */
+  private localFile: fileIo.File | undefined = undefined;
 
   getState(): PlayState {
     return this.state;
@@ -201,11 +204,56 @@ export class PlayerService {
     } catch (e) {
       Logger.warn(AppConstants.TAG, 'AVPlayer reset skipped (maybe idle)');
     }
+    this.closeLocalFile();
     this.state.positionMs = 0;
     this.state.durationMs = durationMs;
     this.state.status = PlayStatus.IDLE;
     this.notify();
     p.url = url;
+  }
+
+  /** 播放本地文件（fdSrc），用于已下载/导入的本地歌曲，避免联网节省流量 */
+  async playLocal(path: string, durationMs: number): Promise<void> {
+    this.endingHandled = false;
+    this.lastPos = -1;
+    const p: media.AVPlayer = await this.ensure();
+    try {
+      await p.stop();
+    } catch (e) {
+      // 已处于 idle/stopped 时 stop 可能抛错，忽略
+    }
+    try {
+      await p.reset();
+    } catch (e) {
+      Logger.warn(AppConstants.TAG, 'AVPlayer reset skipped (maybe idle)');
+    }
+    this.closeLocalFile();
+    this.state.positionMs = 0;
+    this.state.durationMs = durationMs;
+    this.state.status = PlayStatus.IDLE;
+    this.notify();
+    let opened: fileIo.File | undefined = undefined;
+    try {
+      opened = fileIo.openSync(path, fileIo.OpenMode.READ_ONLY);
+    } catch (e) {
+      Logger.error(AppConstants.TAG, 'open local file failed: ' + JSON.stringify(e));
+    }
+    if (opened === undefined) {
+      throw new Error('打开本地文件失败');
+    }
+    this.localFile = opened;
+    p.fdSrc = { fd: opened.fd };
+  }
+
+  private closeLocalFile(): void {
+    if (this.localFile !== undefined) {
+      try {
+        fileIo.closeSync(this.localFile);
+      } catch (e) {
+        Logger.warn(AppConstants.TAG, 'close local file failed');
+      }
+      this.localFile = undefined;
+    }
   }
 
   async pause(): Promise<void> {
@@ -240,6 +288,7 @@ export class PlayerService {
 
   async release(): Promise<void> {
     this.stopWatchdog();
+    this.closeLocalFile();
     if (this.avPlayer !== undefined) {
       await this.avPlayer.release();
       this.avPlayer = undefined;

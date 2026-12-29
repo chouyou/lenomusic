@@ -37,6 +37,9 @@ export struct NowPlaying {
   /** 收藏/取消收藏当前歌曲 */
   onFavorite: () => void = () => {
   };
+  /** 下载当前歌曲 */
+  onDownload: () => void = () => {
+  };
 
   private lyricScroller: Scroller = new Scroller();
 
@@ -85,6 +88,14 @@ export struct NowPlaying {
           .textAlign(TextAlign.Center)
           .onClick(() => {
             this.onFavorite();
+          })
+        Text('⬇')
+          .fontSize(22)
+          .fontColor('#333333')
+          .width(40)
+          .textAlign(TextAlign.Center)
+          .onClick(() => {
+            this.onDownload();
           })
         Text('›')
           .fontSize(26)

@@ -3,6 +3,8 @@ import { Song, MusicSourceType } from '../model/Song';
 import { HttpClient, HttpResult } from './HttpClient';
 import { KuwoDes } from '../crypto/KuwoDes';
 import { UrlUtil } from '../common/UrlUtil';
+import { Logger } from '../common/Logger';
+import { AppConstants } from '../common/Constants';
 
 /**
  * 酷我音乐音源 —— 迁移自源项目 kuwo_core.leno。
@@ -181,8 +183,13 @@ export class KuwoSource implements IMusicSource {
       return out;
     }
     const lines: string[] = resp.body.split('\n');
+    let msg: string = '';
     for (let i = 0; i < lines.length; i++) {
       const line: string = lines[i].trim();
+      if (line.startsWith('msg=')) {
+        msg = line.substring(4).trim();
+        continue;
+      }
       if (!line.startsWith('url=')) {
         continue;
       }
@@ -193,10 +200,17 @@ export class KuwoSource implements IMusicSource {
       }
       if (link.startsWith('http')) {
         out.url = link;
-        break;
       }
     }
-    // TODO: convert_url_with_sign 多通道 + Range 内容校验（对齐源项目 kuwo_core，设备联调补齐）
+    // 酷我对需登录/VIP/版权受限的歌曲会返回失败提示（如“酷我音乐已过期，请重新登录”），此时判为失败
+    const lowMsg: string = msg.toLowerCase();
+    const failed: boolean = msg.indexOf('过期') >= 0 || msg.indexOf('登录') >= 0 ||
+      msg.indexOf('版权') >= 0 || lowMsg.indexOf('login') >= 0 || lowMsg.indexOf('vip') >= 0 ||
+      lowMsg.indexOf('expire') >= 0 || lowMsg.indexOf('auth') >= 0;
+    if (failed) {
+      Logger.warn(AppConstants.TAG, 'kuwo getPlayInfo rejected msg=' + msg);
+      out.url = '';
+    }
     return out;
   }
 

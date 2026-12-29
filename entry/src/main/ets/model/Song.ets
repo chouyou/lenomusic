@@ -7,7 +7,9 @@ export enum MusicSourceType {
   QQ = 'qq',
   KUWO = 'kuwo',
   KUGOU = 'kugou',
-  YINYUEKU = 'yinyueku'
+  YINYUEKU = 'yinyueku',
+  /** 本地歌曲（下载或从本地批量导入） */
+  LOCAL = 'local'
 }
 
 /**
@@ -30,4 +32,6 @@ export class Song {
   coverUrl: string = '';
   playUrl: string = '';
   extra: string = '';
+  /** 本地文件路径/uri（下载或本地导入的歌曲；非空表示可用本地文件播放，节省流量） */
+  localPath: string = '';
 }

@@ -1,5 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { promptAction } from '@kit.ArkUI';
+import { picker, fileIo } from '@kit.CoreFileKit';
 import { Song, MusicSourceType } from '../model/Song';
 import { SongItem } from '../components/SongItem';
 import { PlayerBar } from '../components/PlayerBar';
@@ -178,6 +179,7 @@ struct Index {
         s.sizeBytes = o.sizeBytes;
         s.coverUrl = o.coverUrl;
         s.extra = o.extra;
+        s.localPath = o.localPath === undefined ? '' : o.localPath;
         s.selected = o.selected === true;
         list.push(s);
       }
@@ -356,19 +358,20 @@ struct Index {
       return;
     }
     const song: Song = list[index];
-    const src: IMusicSource | undefined = this.vm.getSource(song.source);
-    if (src === undefined) {
-      return;
-    }
+    const useLocal: boolean = song.localPath !== '' && this.localExists(song.localPath);
     try {
-      const info = await src.getPlayInfo(song);
-      if (info.url === '') {
-        Logger.error(AppConstants.TAG, 'play url empty: ' + song.name);
-        promptAction.showToast({
-          message: '获取播放地址失败：当前网络无法访问音乐服务，若为 WiFi 请尝试切换移动数据或更换网络',
-          duration: 4000
-        });
-        return;
+      let url: string = '';
+      if (useLocal) {
+        url = song.localPath;
+      } else {
+        url = await this.resolvePlayUrl(song);
+        if (url === '') {
+          promptAction.showToast({
+            message: '该歌曲因版权/登录限制，多个音源均无法获取播放地址',
+            duration: 4000
+          });
+          return;
+        }
       }
       this.queue = list.slice();
       this.currentIndex = index;
@@ -380,14 +383,68 @@ struct Index {
       if (!this.isWide && openNowPage) {
         this.page = 'now';
       }
-      await this.player.playUrl(info.url, song.duration * 1000);
+      if (useLocal) {
+        await this.player.playLocal(url, song.duration * 1000);
+      } else {
+        await this.player.playUrl(url, song.duration * 1000);
+      }
       this.bgTask.start();
       this.avSessionSvc.setMetadata(song);
-      this.loadLyric(song, src);
+      const src: IMusicSource | undefined = this.vm.getSource(song.source);
+      if (src !== undefined) {
+        this.loadLyric(song, src);
+      }
     } catch (e) {
       Logger.error(AppConstants.TAG, 'play failed: ' + JSON.stringify(e));
       promptAction.showToast({ message: '播放失败，请检查网络后重试', duration: 3000 });
     }
+  }
+
+  /**
+   * 取播放直链：先本源；若本源失败（如酷我部分歌曲“已过期/需登录/VIP/版权受限”），
+   * 用“歌名+歌手”在其它的音源里回退搜索并取第一首能播的直链。
+   */
+  private async resolvePlayUrl(song: Song): Promise<string> {
+    const ownSrc: IMusicSource | undefined = this.vm.getSource(song.source);
+    if (ownSrc !== undefined) {
+      try {
+        const info = await ownSrc.getPlayInfo(song);
+        if (this.isPlayableUrl(info.url)) {
+          return info.url;
+        }
+      } catch (e) {
+        Logger.warn(AppConstants.TAG, 'own source play info failed: ' + song.name);
+      }
+    }
+    const keyword: string = (song.name + ' ' + song.artist).trim();
+    const others: MusicSourceType[] = this.sources.filter((t: MusicSourceType) => t !== song.source);
+    for (let i = 0; i < others.length; i++) {
+      const src: IMusicSource | undefined = this.vm.getSource(others[i]);
+      if (src === undefined) {
+        continue;
+      }
+      try {
+        const res: SearchResult = await src.search(keyword, 1, 5);
+        for (let k = 0; k < res.songs.length; k++) {
+          try {
+            const info = await src.getPlayInfo(res.songs[k]);
+            if (this.isPlayableUrl(info.url)) {
+              Logger.info(AppConstants.TAG, 'fallback source ' + others[i] + ' for: ' + song.name);
+              return info.url;
+            }
+          } catch (e2) {
+            // 尝试下一个候选
+          }
+        }
+      } catch (e3) {
+        Logger.warn(AppConstants.TAG, 'fallback search failed on ' + others[i]);
+      }
+    }
+    return '';
+  }
+
+  private isPlayableUrl(url: string): boolean {
+    return url !== '' && url.indexOf('http') === 0;
   }
 
   private playSong(song: Song): void {
@@ -591,12 +648,119 @@ struct Index {
     try {
       const ctx = getContext(this) as common.UIAbilityContext;
       const path: string = await this.downloader.downloadSong(ctx, src, song);
-      promptAction.showToast({ message: '下载完成: ' + path });
-      Logger.info(AppConstants.TAG, 'downloaded: ' + path);
+      if (path === '') {
+        // 用户取消选择保存目录
+        return;
+      }
+      // 记录本地路径，并自动加入播放列表（若已存在则更新其本地路径）
+      song.localPath = path;
+      let found: boolean = false;
+      for (let i = 0; i < this.favorites.length; i++) {
+        if (this.favorites[i].id === song.id && this.favorites[i].source === song.source) {
+          this.favorites[i].localPath = path;
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        this.favorites = this.favorites.concat([song]);
+      } else {
+        this.favorites = this.favorites.slice();
+      }
+      this.saveFavorites();
+      promptAction.showToast({ message: '下载完成并加入播放列表' });
+      Logger.info(AppConstants.TAG, 'downloaded & added to playlist: ' + path);
     } catch (e) {
       promptAction.showToast({ message: '下载失败（详见日志）' });
       Logger.error(AppConstants.TAG, 'download failed: ' + JSON.stringify(e));
     }
+  }
+
+  /** 判断本地文件是否仍存在（对选择器 uri 用 openSync 探测，accessSync 不支持 uri） */
+  private localExists(path: string): boolean {
+    if (path === '') {
+      return false;
+    }
+    let f: fileIo.File | undefined = undefined;
+    try {
+      f = fileIo.openSync(path, fileIo.OpenMode.READ_ONLY);
+      return true;
+    } catch (e) {
+      return false;
+    } finally {
+      if (f !== undefined) {
+        try {
+          fileIo.closeSync(f);
+        } catch (e2) {
+          Logger.warn(AppConstants.TAG, 'close probe file failed');
+        }
+      }
+    }
+  }
+
+  /** 批量导入本地音频文件到播放列表 */
+  private async importSongs(): Promise<void> {
+    const options: picker.DocumentSelectOptions = new picker.DocumentSelectOptions();
+    options.maxSelectNumber = 100;
+    options.fileSuffixFilters = ['音频文件|.mp3,.flac,.m4a,.ogg,.ape,.wav,.aac'];
+    const documentPicker: picker.DocumentViewPicker =
+      new picker.DocumentViewPicker(getContext(this) as common.UIAbilityContext);
+    let uris: string[] = [];
+    try {
+      uris = await documentPicker.select(options);
+    } catch (e) {
+      Logger.warn(AppConstants.TAG, 'import songs canceled: ' + JSON.stringify(e));
+      return;
+    }
+    if (uris === undefined || uris.length === 0) {
+      return;
+    }
+    const merged: Song[] = this.favorites.slice();
+    let added: number = 0;
+    for (let i = 0; i < uris.length; i++) {
+      const uri: string = uris[i];
+      let exists: boolean = false;
+      for (let j = 0; j < merged.length; j++) {
+        if (merged[j].localPath === uri) {
+          exists = true;
+          break;
+        }
+      }
+      if (exists) {
+        continue;
+      }
+      const s: Song = new Song();
+      s.id = uri;
+      s.name = Index.fileBaseName(uri);
+      s.artist = '';
+      s.source = MusicSourceType.LOCAL;
+      s.localPath = uri;
+      s.duration = 0;
+      merged.push(s);
+      added++;
+    }
+    this.favorites = merged;
+    this.saveFavorites();
+    promptAction.showToast({ message: '成功导入 ' + added.toString() + ' 首本地歌曲' });
+  }
+
+  private static fileBaseName(uri: string): string {
+    let p: string = uri;
+    const slash: number = p.lastIndexOf('/');
+    if (slash >= 0) {
+      p = p.substring(slash + 1);
+    }
+    // uri 中中文等为百分号编码（如 %E6%83…），这里解码为可读文本
+    try {
+      p = decodeURIComponent(p);
+    } catch (e) {
+      Logger.warn(AppConstants.TAG, 'decode file name failed');
+    }
+    const dot: number = p.lastIndexOf('.');
+    if (dot > 0) {
+      p = p.substring(0, dot);
+    }
+    return p === '' ? '本地歌曲' : p;
   }
 
   private async runSelfTest(): Promise<void> {
@@ -812,6 +976,11 @@ struct Index {
             },
             onFavorite: () => {
               this.toggleFavorite(this.currentSong);
+            },
+            onDownload: () => {
+              if (this.currentSong.id !== '') {
+                this.downloadSong(this.currentSong);
+              }
             }
           })
             .layoutWeight(1)
@@ -832,6 +1001,9 @@ struct Index {
             },
             onImport: () => {
               this.importPlaylist();
+            },
+            onImportSongs: () => {
+              this.importSongs();
             },
             onBack: () => {
               this.wideTab = 'now';
@@ -896,6 +1068,11 @@ struct Index {
         },
         onFavorite: () => {
           this.toggleFavorite(this.currentSong);
+        },
+        onDownload: () => {
+          if (this.currentSong.id !== '') {
+            this.downloadSong(this.currentSong);
+          }
         }
       })
     } else if (this.page === 'queue') {
@@ -916,6 +1093,9 @@ struct Index {
         },
         onImport: () => {
           this.importPlaylist();
+        },
+        onImportSongs: () => {
+          this.importSongs();
         },
         onBack: () => {
           this.page = 'now';

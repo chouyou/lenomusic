@@ -38,8 +38,11 @@ export struct PlaylistPanel {
   /** 从 json 文件导入播放列表 */
   onImport: () => void = () => {
   };
+  /** 批量导入本地音频文件 */
+  onImportSongs: () => void = () => {
+  };
 
-  /** 右上角「更多」菜单：清空 / 导出 / 导入 */
+  /** 右上角「更多」菜单：清空 / 导出列表 / 导入列表 / 导入歌曲 */
   @Builder
   menuBuilder() {
     Menu() {
@@ -48,14 +51,18 @@ export struct PlaylistPanel {
         .onClick(() => {
           this.onClear();
         })
-      MenuItem({ content: '导出' })
+      MenuItem({ content: '导出列表' })
         .enabled(this.songs.length > 0)
         .onClick(() => {
           this.onExport();
         })
-      MenuItem({ content: '导入' })
+      MenuItem({ content: '导入列表' })
         .onClick(() => {
           this.onImport();
+        })
+      MenuItem({ content: '导入歌曲' })
+        .onClick(() => {
+          this.onImportSongs();
         })
     }
   }

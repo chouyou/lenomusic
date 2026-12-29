@@ -95,7 +95,26 @@ export class PlaylistIO {
     return PlaylistIO.parseSongs(text);
   }
 
-  /** 将 JSON 文本解析为 Song 列表（容错处理，跳过非法条目） */
+  /** 判断本地文件是否存在（对选择器 uri 用 openSync 探测；容错，异常按不存在处理） */
+  private static localExists(path: string): boolean {
+    let f: fileIo.File | undefined = undefined;
+    try {
+      f = fileIo.openSync(path, fileIo.OpenMode.READ_ONLY);
+      return true;
+    } catch (e) {
+      return false;
+    } finally {
+      if (f !== undefined) {
+        try {
+          fileIo.closeSync(f);
+        } catch (e2) {
+          Logger.warn(AppConstants.TAG, 'close probe file failed');
+        }
+      }
+    }
+  }
+
+  /** 将 JSON 文本解析为 Song 列表（容错处理，跳过非法条目；本地歌曲文件不存在则跳过） */
   static parseSongs(text: string): Song[] {
     const list: Song[] = [];
     if (text === '') {
@@ -119,6 +138,11 @@ export class PlaylistIO {
         s.sizeBytes = o.sizeBytes === undefined ? 0 : o.sizeBytes;
         s.coverUrl = o.coverUrl === undefined ? '' : o.coverUrl;
         s.extra = o.extra === undefined ? '' : o.extra;
+        s.localPath = o.localPath === undefined ? '' : o.localPath;
+        // 本地歌曲：文件不存在则不导入这一首
+        if (s.localPath !== '' && !PlaylistIO.localExists(s.localPath)) {
+          continue;
+        }
         s.selected = o.selected === true;
         list.push(s);
       }
