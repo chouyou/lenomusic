@@ -1,5 +1,5 @@
 ### 功能
-可按 歌曲，歌手 搜索音乐，可收藏播放，收藏列表可以导出导入本地。
+可按歌名歌手搜索音乐，可下载可收藏入播放列表，可添加本地音乐，播放列表可以导出导入本地。
 ### 视图
 <img width="333" height="666" alt="screenshot_20261229_125411_com leno music(20261229125430)" src="https://github.com/user-attachments/assets/30c669f3-b16d-4114-b712-fa58616f23bf" />
 <img width="333" height="666" alt="screenshot_20261229_125402_com leno music" src="https://github.com/user-attachments/assets/c6708f4d-0d0d-4a01-8b75-613ad8363662" />
